@@ -17,3 +17,6 @@ client/dl_bob
 *.pdf
 dl_bob/
 dl_carol/
+
+.DS_Store
+*.pdf
