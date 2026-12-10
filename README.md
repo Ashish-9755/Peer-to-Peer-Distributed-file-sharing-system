@@ -1,8 +1,4 @@
-# AOS Assignment 3 — Peer-to-Peer Distributed File Sharing System
-**Roll Number:** 2026201040  
-**Course:** Advanced Operating Systems, Monsoon 2026  
-**Institute:** IIIT Hyderabad  
-
+# Peer-to-Peer Distributed File Sharing System
 ---
 
 ## Compilation
