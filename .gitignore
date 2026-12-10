@@ -1,0 +1,19 @@
+# Client build artifacts
+client/src/*.o
+client/client
+
+# Compiled binaries & object files
+*.o
+*.out
+tracker/tracker
+client/client
+client/dl_bob
+
+# macOS & IDE files
+.DS_Store
+.vscode/
+
+# Assignment PDFs & local download folders
+*.pdf
+dl_bob/
+dl_carol/

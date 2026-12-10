@@ -1,0 +1,3 @@
+AOS Assignment 3 - sample text file for evaluation.
+If this text appears exactly the same after download, the transfer worked.
+The quick brown fox jumps over the lazy dog. 0123456789

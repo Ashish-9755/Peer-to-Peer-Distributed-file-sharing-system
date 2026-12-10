@@ -1,70 +1,114 @@
 #include <iostream>
 #include <vector>
-#include <cstdlib>    // std::atoi — converts a C-string like "0" to integer 0
+#include <cstdlib>
+#include <cstring>
+#include <unistd.h>
+#include <pthread.h> // pthreads — POSIX thread API
+
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 #include "tracker_info.h"
+#include "server_socket.h"
+#include "client_handler.h"
+#include "sync.h"
 
-int main(int argc, char* argv[]) {
+int main(int argc, char *argv[])
+{
 
-    // --- Step 1: Validate argument count ---
-    // argc includes the program name itself, so argc == 3 means:
-    //   argv[0] = "./tracker"
-    //   argv[1] = "tracker_info.txt"
-    //   argv[2] = "0"
-    if (argc != 3) {
+    if (argc != 3)
+    {
         print_usage(argv[0]);
-        return 1; // non-zero exit = error
+        return 1;
     }
 
-    // --- Step 2: Parse tracker_no from argv[2] ---
-    // argv[2] is a raw C-string (char*). atoi converts it to int.
-    // atoi("0") = 0, atoi("1") = 1, atoi("abc") = 0 (silent failure — we validate below)
     int tracker_no = std::atoi(argv[2]);
-
-    if (tracker_no != 0 && tracker_no != 1) {
-        std::cerr << "[ERROR] tracker_no must be 0 or 1, got: " << argv[2] << std::endl;
-        print_usage(argv[0]);
+    if (tracker_no != 0 && tracker_no != 1)
+    {
+        std::cerr << "[ERROR] tracker_no must be 0 or 1" << std::endl;
         return 1;
     }
 
-    // --- Step 3: Parse the tracker info file ---
-    // We pass an empty vector by reference; parse_tracker_info fills it.
     std::vector<TrackerInfo> trackers;
-    if (!parse_tracker_info(argv[1], trackers)) {
-        // Error message already printed inside parse_tracker_info
+    if (!parse_tracker_info(argv[1], trackers))
         return 1;
-    }
 
-    // --- Step 4: Find THIS tracker's own info based on tracker_no ---
-    // We look for the entry in the list whose tracker_id matches our tracker_no.
     TrackerInfo my_info;
     bool found = false;
-    for (const auto& t : trackers) {
-        if (t.tracker_id == tracker_no) {
+    for (const auto &t : trackers)
+    {
+        if (t.tracker_id == tracker_no)
+        {
             my_info = t;
             found = true;
             break;
         }
     }
-
-    if (!found) {
-        std::cerr << "[ERROR] No entry for tracker_no " << tracker_no
-                  << " in " << argv[1] << std::endl;
+    if (!found)
+    {
+        std::cerr << "[ERROR] No entry for tracker_no " << tracker_no << std::endl;
         return 1;
     }
 
-    // --- Step 5: Print what we parsed (debugging aid, we'll remove later) ---
-    std::cout << "[INFO] This is Tracker " << tracker_no << std::endl;
-    std::cout << "[INFO] Will listen on " << my_info.ip
-              << ":" << my_info.port << std::endl;
+    std::cout << "[INFO] Starting Tracker " << tracker_no
+              << " on " << my_info.ip << ":" << my_info.port << std::endl;
 
-    std::cout << "[INFO] Known trackers:" << std::endl;
-    for (const auto& t : trackers) {
-        std::cout << "  Tracker " << t.tracker_id
-                  << " -> " << t.ip << ":" << t.port << std::endl;
+    int server_fd = create_server_socket(my_info.ip, my_info.port);
+    if (server_fd < 0)
+        return 1;
+
+    // Start tracker-to-tracker sync in background
+    start_sync(tracker_no, trackers);
+
+    while (true)
+    {
+        struct sockaddr_in client_addr;
+        socklen_t client_len = sizeof(client_addr);
+
+        int client_fd = accept(server_fd,
+                               (struct sockaddr *)&client_addr,
+                               &client_len);
+        if (client_fd < 0)
+        {
+            std::cerr << "[ERROR] accept() failed: " << strerror(errno) << std::endl;
+            continue;
+        }
+
+        char client_ip[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &client_addr.sin_addr, client_ip, INET_ADDRSTRLEN);
+        std::cout << "[INFO] New connection from "
+                  << client_ip << ":" << ntohs(client_addr.sin_port)
+                  << " (fd=" << client_fd << ")" << std::endl;
+
+        // --- Spawn a thread for this client ---
+        // WHY heap-allocate the fd?
+        // If we passed &client_fd directly, the main thread might overwrite
+        // client_fd with the next connection before the new thread reads it.
+        // Heap allocation gives each thread its own private copy of the fd.
+        int *fd_ptr = new int(client_fd);
+
+        pthread_t thread;
+        // pthread_create(&thread, NULL, function, argument)
+        //   &thread    = where to store the thread ID (we don't use it further)
+        //   NULL       = default thread attributes (stack size, etc.)
+        //   handle_client = the function the new thread will run
+        //   fd_ptr     = argument passed to handle_client (the client fd)
+        if (pthread_create(&thread, nullptr, handle_client, fd_ptr) != 0)
+        {
+            std::cerr << "[ERROR] pthread_create() failed: "
+                      << strerror(errno) << std::endl;
+            delete fd_ptr;
+            close(client_fd);
+            continue;
+        }
+
+        // pthread_detach: tells the OS to automatically clean up the thread
+        // when it finishes, instead of us having to call pthread_join().
+        // We detach because we don't need to wait for client threads to finish.
+        pthread_detach(thread);
     }
 
-    std::cout << "[INFO] Ready to start. (networking not yet implemented)" << std::endl;
-
+    close(server_fd);
     return 0;
 }
